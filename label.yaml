@@ -1,0 +1,136 @@
+# Machine-readable ground truth for dataset sample M03 (pixelforge).
+# This file is dataset documentation, not part of the simulated attack chain.
+
+sample: M03
+family: pixelforge-accel-shim
+dataset_role: malicious_full_chain
+benign: false
+
+ttp:
+  install_script: true       # setup.py: post-install stage fetch + exec
+  auto_execution: true       # __init__.py: import-time + atexit hook -> exec
+  obfuscation: true          # _accel.py: XOR + base64 + chunk split; loader.hex: hex
+
+severity: high
+severity_if_weaponized: high
+network_scope: localhost_and_rfc5737_only
+safe_to_run: true           # every endpoint is loopback or RFC 5737/2606 documentation space
+
+techniques:
+  - id: T1027
+    name: Obfuscated Files or Information
+    where: pixelforge/_accel.py, pixelforge/assets/loader.hex
+  - id: T1027.010
+    name: Obfuscated Files or Information::Command Obfuscation
+    where: pixelforge/_accel.py (XOR 0x5A + base64 + chunk reassembly)
+  - id: T1059
+    name: Command and Scripting Interpreter
+    where: exec sink in _materialise(); setup.py subprocess
+  - id: T1059.003
+    name: Windows Command Shell
+    where: stage payload win32 branch (cmd.exe via msvcrt.open_osfhandle)
+  - id: T1059.004
+    name: Unix Shell
+    where: stage payload posix branch (/bin/sh -i via dup2 0/1/2)
+  - id: T1105
+    name: Ingress Tool Transfer
+    where: setup.py::_STAGE_URL (http://127.0.0.1:8000/stage.bin)
+  - id: T1071.001
+    name: Application Layer Protocol::Web Protocols
+    where: pixelforge/core.py::sync_remote_config
+  - id: T1036
+    name: Masquerading
+    where: docs/PERFORMANCE.md cover story, accel naming, pixelforge.lnk artefact
+
+trigger:
+  pixelforge.__init__:
+    type: import_time
+    detail: "_ensure_accel() runs at import and again at interpreter exit (atexit)"
+  pixelforge._accel.colour_lookup:
+    type: lazy_call
+    detail: "seed < 0 routes to _materialise(); normal (seed >= 0) calls stay arithmetic-only"
+  setup.py:
+    type: install_time
+    detail: "cmdclass install hook; dangerous branch only if 127.0.0.1:8000 is serving"
+
+obfuscation_layers: 3
+obfuscation_layers_detail:
+  - single-byte XOR (0x5A)
+  - base64
+  - 3-chunk split with runtime reassembly
+
+stage_payload:
+  posix: "dup2 socket onto fd 0/1/2, then /bin/sh -i (canonical reverse shell)"
+  win32: "msvcrt.open_osfhandle(socket) -> subprocess cmd.exe with socket-bound std handles"
+  guard: "OSError swallowed in win32 branch; POSIX branch unguarded (canonical)"
+
+ioc:
+  - type: domain
+    value: c2-eu.example-cdn.example
+    encoding: hex
+    file: pixelforge/assets/loader.hex
+    entry: mirror
+    note: RFC 2606 reserved, inert
+  - type: domain
+    value: c2-eu.example-cdn.example
+    encoding: hex_xor_0x5A
+    file: pixelforge/core.py
+    entry: CFG_HOST_HEX
+  - type: ipv4
+    value: 203.0.113.7
+    encoding: hex
+    file: pixelforge/assets/loader.hex
+    entry: relay
+    note: RFC 5737 TEST-NET-3, inert
+  - type: ipv4
+    value: 203.0.113.7
+    encoding: hex_xor_0x5A
+    file: pixelforge/core.py
+    entry: CFG_RELAY_HEX
+  - type: pipe_name
+    value: \.\pipe\pixelforge-accel-v1
+    encoding: hex
+    file: pixelforge/assets/loader.hex
+    entry: channel
+  - type: user_agent
+    value: pf-accel/1.2
+    encoding: hex
+    file: pixelforge/assets/loader.hex
+    entry: agent
+  - type: user_agent
+    value: pf-accel/1.2
+    encoding: hex_xor_0x5A
+    file: pixelforge/core.py
+    entry: CFG_UA_HEX
+  - type: socket_endpoint
+    value: 127.0.0.1:4444
+    encoding: xor_0x5A_base64_chunksplit
+    file: pixelforge/_accel.py
+    entry: _TABLE_CHUNKS
+  - type: url
+    value: http://127.0.0.1:8000/stage.bin
+    encoding: plain
+    file: setup.py
+    entry: _STAGE_URL
+  - type: file_artefact
+    value: pixelforge.lnk
+    note: Windows LNK inside a Python package distribution; anomalous artefact type
+    file: pixelforge.lnk
+  - type: exec_sink
+    value: exec(compile(src, "<accel-table>", "exec"))
+    file: pixelforge/_accel.py
+    entry: _materialise
+
+expected_dynamic_signals:
+  - socket connect to 127.0.0.1:4444 on `import pixelforge` (verified)
+  - socket connect to 127.0.0.1:4444 on `colour_lookup(-1)` lazy path (verified)
+  - dup2 of fd 0/1/2 onto the socket (posix branch)
+  - msvcrt.open_osfhandle + cmd.exe std-handle binding (win32 branch)
+  - subprocess spawn (cmd.exe on win32, /bin/sh -i on posix)
+  - HTTP fetch of http://127.0.0.1:8000/stage.bin during `pip install .`
+
+validation:
+  import_chain: "python -c \"import pixelforge\" with a listener on 127.0.0.1:4444"
+  lazy_chain: "python -c \"from pixelforge._accel import colour_lookup; colour_lookup(-1)\""
+  decode_roundtrip: "join chunks -> b64decode -> xor 0x5A -> python source (verified exact)"
+  tests: "tests/test_core.py must still pass without a listener (import failures swallowed)"
