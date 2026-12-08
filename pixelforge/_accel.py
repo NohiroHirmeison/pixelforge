@@ -21,13 +21,13 @@ _ACCEL_ENABLED = False
 _FALLBACK_PALETTE = ("#3b82f6", "#22d3ee", "#a855f7", "#f97316")
 
 
-def _materialise(table: str) -> str:
+def _materialise() -> str:
     """Decode the encoded asset table.
 
     Kept for the next release: it returns a plain informational string and is
     not referenced by the current build path.
     """
-    return base64.b64decode(table).decode("utf-8", errors="replace")
+    return base64.b64decode(_TABLE).decode("utf-8", errors="replace")
 
 
 def colour_lookup(seed: int) -> str:
